@@ -1,0 +1,108 @@
+name: tor-proxy
+
+x-tor-common: &tor-common
+  build:
+    context: ./tor
+  restart: unless-stopped
+  init: true
+  environment:
+    TOR_CONTROL_PASSWORD: ${TOR_CONTROL_PASSWORD:?Create .env with TOR_CONTROL_PASSWORD}
+    TOR_SOCKS_PORT: "9050"
+    TOR_CONTROL_PORT: "9051"
+  expose:
+    - "9050"
+    - "9051"
+  healthcheck:
+    test: ["CMD-SHELL", "nc -z 127.0.0.1 9050 && nc -z 127.0.0.1 9051"]
+    interval: 15s
+    timeout: 5s
+    retries: 20
+    start_period: 45s
+  networks:
+    - tor-net
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  tor01:
+    <<: *tor-common
+    container_name: tor-node-01
+    volumes: [tor01-data:/var/lib/tor]
+  tor02:
+    <<: *tor-common
+    container_name: tor-node-02
+    volumes: [tor02-data:/var/lib/tor]
+  tor03:
+    <<: *tor-common
+    container_name: tor-node-03
+    volumes: [tor03-data:/var/lib/tor]
+  tor04:
+    <<: *tor-common
+    container_name: tor-node-04
+    volumes: [tor04-data:/var/lib/tor]
+  tor05:
+    <<: *tor-common
+    container_name: tor-node-05
+    volumes: [tor05-data:/var/lib/tor]
+  tor06:
+    <<: *tor-common
+    container_name: tor-node-06
+    volumes: [tor06-data:/var/lib/tor]
+  tor07:
+    <<: *tor-common
+    container_name: tor-node-07
+    volumes: [tor07-data:/var/lib/tor]
+  tor08:
+    <<: *tor-common
+    container_name: tor-node-08
+    volumes: [tor08-data:/var/lib/tor]
+
+  dispatcher:
+    build:
+      context: .
+      dockerfile: dispatcher/Dockerfile
+    container_name: tor-socks-dispatcher
+    restart: unless-stopped
+    init: true
+    environment:
+      TOR_CONTROL_PASSWORD: ${TOR_CONTROL_PASSWORD:?Create .env with TOR_CONTROL_PASSWORD}
+    depends_on:
+      tor01: { condition: service_healthy }
+      tor02: { condition: service_healthy }
+      tor03: { condition: service_healthy }
+      tor04: { condition: service_healthy }
+      tor05: { condition: service_healthy }
+      tor06: { condition: service_healthy }
+      tor07: { condition: service_healthy }
+      tor08: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:9050:9050"
+      - "127.0.0.1:9080:8080"
+    networks:
+      - tor-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=4).read()"]
+      interval: 20s
+      timeout: 6s
+      retries: 10
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  tor-net:
+    driver: bridge
+
+volumes:
+  tor01-data:
+  tor02-data:
+  tor03-data:
+  tor04-data:
+  tor05-data:
+  tor06-data:
+  tor07-data:
+  tor08-data:
