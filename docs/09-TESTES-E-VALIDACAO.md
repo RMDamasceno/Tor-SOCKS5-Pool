@@ -4,30 +4,70 @@
 
 O repositório contém:
 
-- testes unitários em `tests/`;
+- testes unitários em tests/;
 - testes de integração com o stack ativo na raiz;
-- script PowerShell de verificação básica;
+- validadores de dependências para Windows, Linux e macOS;
+- scripts de verificação de egress;
 - verificação de ciclo de vida de circuito usando ControlPort.
 
-Os testes de integração acessam `127.0.0.1:9050` e `127.0.0.1:9080`. Execute-os no host Windows com o stack em execução, salvo o script de ciclo de vida, que é executado dentro do container Dispatcher.
+Os testes de integração acessam 127.0.0.1:9050 e 127.0.0.1:9080. Execute-os no host com o stack em execução, salvo o script de ciclo de vida, que é executado dentro do container Dispatcher.
 
-## 2. Testes unitários
+## 2. Validadores de dependências
+
+Windows:
+
+~~~powershell
+.\check-deps.ps1
+~~~
+
+Linux e macOS:
+
+~~~bash
+bash scripts/unix/check-deps.sh
+~~~
+
+Os validadores verificam:
+
+| Dependência | Windows | Linux | macOS |
+|---|---|---|---|
+| Docker CLI | Sim | Sim | Sim |
+| Docker Engine acessível | Sim | Sim | Sim |
+| Docker Compose | Sim | Sim | Sim |
+| curl | curl.exe | curl | curl |
+| Python local | Informativo/opcional | Obrigatório para scripts Unix | Obrigatório para scripts Unix |
+
+O validador Unix exige Python 3.9 ou superior. O runtime Dispatcher executa Python 3.12 dentro do container.
+
+Os validadores não instalam dependências, não alteram grupos, não iniciam serviços de sistema e não mudam firewall.
+
+## 3. Testes unitários
 
 ### Executar em Docker
 
-```powershell
+~~~bash
 docker compose run --rm --no-deps dispatcher python -m unittest discover -s /app/tests -v
-```
+~~~
 
 ### Executar com Python local
 
-```powershell
-py -3.12 -m venv .venv
+Windows:
+
+~~~powershell
+py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r .\dispatcher\requirements.txt
 $env:PYTHONPATH = (Get-Location).Path
 python -m unittest discover -s .\tests -v
-```
+~~~
+
+Linux e macOS:
+
+~~~bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r dispatcher/requirements.txt
+PYTHONPATH="$PWD" python -m unittest discover -s tests -v
+~~~
 
 Dependências:
 
@@ -38,109 +78,116 @@ Dependências:
 
 | Arquivo | Verificações |
 |---|---|
-| `tests/test_protocol.py` | Domínio, IPv4, IPv6, rejeição de BIND e porta zero |
-| `tests/test_pool.py` | Least-connections, limite, ausência de backend saudável e resolução DNS de nomes Docker |
-| `tests/test_socks_dispatcher.py` | Handshake no-auth, autenticação RFC 1929 simulada, CONNECT, túnel echo e liberação |
-| `tests/test_stem_api.py` | Importação de `Controller` e `EventType` do Stem |
-| `tests/test_api_server.py` | Readiness HTTP, status 503 e semântica das métricas |
+| tests/test_protocol.py | Domínio, IPv4, IPv6, rejeição de BIND e porta zero |
+| tests/test_pool.py | Least-connections, limite, ausência de backend saudável e resolução DNS de nomes Docker |
+| tests/test_socks_dispatcher.py | Handshake no-auth, autenticação RFC 1929 simulada, CONNECT, túnel echo e liberação |
+| tests/test_stem_api.py | Importação de Controller e EventType do Stem |
+| tests/test_api_server.py | Readiness HTTP, status 503 e semântica das métricas |
 
 Os testes unitários não iniciam uma rede Tor real. O teste SOCKS usa um servidor Tor falso para validar o protocolo e o túnel.
 
-## 3. Teste de concorrência SOCKS5
+## 4. Teste de concorrência SOCKS5
 
-Arquivo: `test_tor_dispatcher_concurrency.py`
+Arquivo: test_tor_dispatcher_concurrency.py
 
 Parâmetros atuais:
 
 - 8 sessões simultâneas;
-- destino `example.com:443`;
+- destino example.com:443;
 - permanência do socket por 12 segundos;
-- amostragem do endpoint `/status`.
+- amostragem do endpoint /status.
 
 Executar:
 
-```powershell
-python .\test_tor_dispatcher_concurrency.py
-```
+~~~bash
+python test_tor_dispatcher_concurrency.py
+~~~
 
 O teste verifica se as sessões CONNECT são aceitas e observa a distribuição entre backends. Com oito backends prontos, a seleção least-connections e o desempate circular devem distribuir as oito sessões iniciais entre os nós durante a janela de observação.
 
 O teste não comprova capacidade para 40 sessões simultâneas e não é um benchmark de throughput.
 
-## 4. Testes HTTPS e limpeza
+## 5. Testes HTTPS e limpeza
 
 Arquivos:
 
-- `test_tor_dispatcher_https_cleanup.py`
-- `test_tor_dispatcher_https_cleanup_certifi.py`
+- test_tor_dispatcher_https_cleanup.py
+- test_tor_dispatcher_https_cleanup_certifi.py
 
 Os scripts abrem oito conexões HTTPS, validam a resposta e observam a liberação dos contadores.
 
-O script com `certifi` instala explicitamente o bundle Mozilla:
+O script com certifi instala explicitamente o bundle Mozilla:
 
-```powershell
+~~~bash
 python -m pip install certifi
-python .\test_tor_dispatcher_https_cleanup_certifi.py
-```
+python test_tor_dispatcher_https_cleanup_certifi.py
+~~~
 
-Isso é relevante em ambientes Windows nos quais o `curl.exe` usa Schannel e o Python usa um bundle CA diferente.
+Isso é relevante em ambientes nos quais o cliente curl e o Python usam repositórios de autoridades certificadoras diferentes.
 
-O teste com `certifi` envia `Connection: close`, lê a resposta até EOF, mantém o socket local aberto por seis segundos para observar a reserva e depois fecha o socket. Ele aguarda os contadores retornarem a zero por até 30 segundos.
+O teste com certifi envia Connection: close, lê a resposta até EOF, mantém o socket local aberto por seis segundos para observar a reserva e depois fecha o socket. Ele aguarda os contadores retornarem a zero por até 30 segundos.
 
-## 5. Teste de ciclo de vida de circuito
+## 6. Teste de ciclo de vida de circuito
 
-Arquivo: `verify_tor_circuit_lifecycle.py`
+Arquivo: verify_tor_circuit_lifecycle.py
 
-Execute dentro do Dispatcher:
+Execute dentro do Dispatcher.
 
-```powershell
+PowerShell:
+
+~~~powershell
 Get-Content .\verify_tor_circuit_lifecycle.py -Raw |
     docker compose exec -T dispatcher python -
-```
+~~~
 
-O container já recebe `TOR_CONTROL_PASSWORD` pelo Compose.
+Linux e macOS:
 
-O script:
+~~~bash
+cat verify_tor_circuit_lifecycle.py | docker compose exec -T dispatcher python -
+~~~
 
-1. Conecta aos oito ControlPorts.
-2. Captura os streams e circuitos existentes.
-3. Abre uma sessão SOCKS CONNECT.
-4. Identifica um stream novo com circuito associado.
-5. Fecha o socket cliente.
-6. Confirma que o stream desapareceu.
-7. Confirma que o circuito desapareceu.
-8. Confirma que os contadores ativos retornaram a zero.
+O container recebe TOR_CONTROL_PASSWORD pelo Compose.
+
+O script conecta aos oito ControlPorts, captura streams e circuitos existentes, abre uma sessão SOCKS CONNECT, identifica um stream novo, fecha o socket cliente e confirma o encerramento do stream, do circuito associado e dos contadores ativos.
 
 O script é uma verificação de uma sessão. Não é um teste de carga nem uma prova de diversidade de exit IP.
 
-## 6. Verificação PowerShell
+## 7. Verificação de saída Tor
 
-```powershell
+Windows:
+
+~~~powershell
 .\verify.ps1
-```
+~~~
 
-Verifica prontidão parcial e uma saída HTTPS pela rede Tor usando `check.torproject.org`.
+Linux e macOS:
 
-Ele não exige oito backends prontos. Para validar 8/8, consulte `/status` e conte os registros com `healthy=true` e `bootstrapped=true`.
+~~~bash
+bash scripts/unix/verify.sh
+~~~
 
-## 7. Evidências registradas no ambiente de execução
+Os scripts verificam readiness e uma saída HTTPS pela rede Tor usando check.torproject.org. A verificação exige conectividade externa e depende da disponibilidade desse endpoint.
+
+Ela não exige oito backends prontos. Para validar 8/8, consulte /status e conte os registros com healthy=true e bootstrapped=true.
+
+## 8. Evidências registradas no ambiente de execução
 
 Em 28/11/2026, foram compartilhados estes resultados de execução:
 
 | Verificação | Resultado observado |
 |---|---|
-| `verify.ps1` | Prontidão e saída pelo Tor aprovadas |
+| verify.ps1 | Prontidão e saída pelo Tor aprovadas |
 | Concorrência SOCKS5 | 8/8 CONNECT concluídos e 8/8 nodes observados |
 | Concorrência HTTPS com certifi | 8/8 HTTPS concluídos |
 | Distribuição HTTPS | 8/8 nodes observados, um por node no pico informado |
 | Limpeza de sessões HTTPS | Contadores retornaram a zero |
 | Ciclo de vida de circuito | STREAM fechado, circuito fechado e contadores em zero |
 
-No teste de ciclo de vida, a associação observada foi no `tor05`. O circuito já existia no processo antes de o teste observar o stream (`circuit_was_preexisting=true`). O teste confirmou que o circuito desapareceu depois do encerramento da sessão.
+No teste de ciclo de vida, a associação observada foi no tor05. O circuito já existia no processo antes de o teste observar o stream (circuit_was_preexisting=true). O teste confirmou que o circuito desapareceu depois do encerramento da sessão.
 
 Essas evidências representam execuções pontuais no ambiente do mantenedor. Não são garantia de disponibilidade contínua nem substituem testes repetidos após alterações de código, imagem, versão Tor ou rede.
 
-## 8. O que ainda não está validado
+## 9. O que ainda não está validado
 
 O conjunto atual não comprova:
 
@@ -162,27 +209,19 @@ O conjunto atual não comprova:
 
 Não existe workflow CI no repositório atual. Os testes precisam ser executados manualmente.
 
-## 9. Validação desta revisão documental
+## 10. Validação da revisão documental anterior
 
-Na revisão do pacote enviado:
+Na revisão do pacote anterior:
 
-- `python -m compileall` passou para o código Python e os testes.
-- 12 testes passaram nos módulos `test_protocol`, `test_pool`, `test_socks_dispatcher` e `test_api_server`.
-- O YAML do `docker-compose.yml` foi carregado e apresentou os nove serviços e os oito volumes esperados.
-- `sh -n tor/entrypoint.sh` passou sem erro.
-- `tests/test_stem_api.py` não foi executado neste ambiente porque Stem não está instalado nele.
-- O Docker CLI não está disponível neste ambiente de revisão. Por isso, não houve rebuild nem teste de integração do stack durante esta revisão.
+- python -m compileall passou para o código Python e os testes;
+- 12 testes passaram nos módulos test_protocol, test_pool, test_socks_dispatcher e test_api_server;
+- o YAML do docker-compose.yml foi carregado e apresentou os nove serviços e os oito volumes esperados;
+- sh -n tor/entrypoint.sh passou sem erro;
+- tests/test_stem_api.py não foi executado naquele ambiente porque Stem não estava instalado nele;
+- o Docker CLI não estava disponível naquele ambiente de revisão, portanto não houve rebuild nem teste de integração do stack naquela revisão.
 
-O Dockerfile contém um smoke check dos imports Stem. O mantenedor também compartilhou anteriormente um build Docker bem-sucedido e os resultados de integração registrados na seção 7.
+Os resultados de integração compartilhados pelo mantenedor estão registrados na seção 8.
 
-## 10. Critério de aprovação
+## 11. Critério de aprovação
 
-Um resultado `PASS` deve ser interpretado dentro do escopo do teste que o produziu.
-
-- Teste unitário aprovado: a lógica coberta passou com mocks ou servidores simulados.
-- Teste SOCKS concorrente aprovado: as conexões de teste foram aceitas e distribuídas conforme as condições verificadas.
-- Teste HTTPS aprovado: os clientes de teste completaram a negociação TLS e receberam resposta HTTP.
-- Teste de ciclo de vida aprovado: a associação observada foi encerrada e os contadores retornaram a zero naquela execução.
-- `verify.ps1` aprovado: ao menos um backend estava pronto e uma requisição de saída foi identificada como Tor.
-
-Nenhum desses resultados, isoladamente ou em conjunto, constitui auditoria de anonimato, SLA ou garantia de IP exclusivo.
+Um resultado PASS confirma as condições específicas verificadas naquele teste. Não prova funcionamento em todas as versões, disponibilidade contínua, ausência de vazamento DNS, diversidade de exit IP, anonimato ou SLA.

@@ -12,7 +12,7 @@ O projeto não executa relays Tor. Cada container Tor usa `ClientOnly 1` e cria 
 
 É qualquer aplicação que suporte SOCKS5 TCP e esteja configurada para conectar em `127.0.0.1:9050`.
 
-Exemplos: FreeLLMAPI, `curl.exe`, scripts Python e clientes HTTP com suporte SOCKS.
+Exemplos: curl, scripts Python e clientes HTTP com suporte SOCKS.
 
 O cliente fala SOCKS5 sem autenticação com o Dispatcher. A autenticação entre Dispatcher e Tor é independente e usa credenciais geradas pelo Dispatcher.
 
@@ -63,7 +63,7 @@ Ela não participa do encaminhamento de dados SOCKS. Seu papel é expor estado, 
 
 ```mermaid
 flowchart TB
-    subgraph HOST["Windows host"]
+    subgraph HOST["Host local"]
       APP["Aplicação local"]
       SOCKS["127.0.0.1:9050"]
       API["127.0.0.1:9080"]

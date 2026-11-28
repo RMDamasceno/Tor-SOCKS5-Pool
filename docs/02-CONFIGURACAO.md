@@ -4,49 +4,58 @@
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `.env` | Segredo compartilhado dos ControlPorts |
-| `.env.example` | Modelo sem segredo válido |
-| `docker-compose.yml` | Serviços, rede, volumes, healthchecks e portas do host |
-| `config/settings.yaml` | Listener, API, capacidade, timeout, monitoramento e backends |
-| `tor/entrypoint.sh` | Geração do `torrc` e inicialização do Tor |
+| .env | Segredo compartilhado dos ControlPorts |
+| .env.example | Modelo sem segredo válido |
+| docker-compose.yml | Serviços, rede, volumes, healthchecks e portas do host |
+| config/settings.yaml | Listener, API, capacidade, timeout, monitoramento e backends |
+| tor/entrypoint.sh | Geração do torrc e inicialização do Tor |
+| scripts/unix/ | Operação Linux e macOS |
+| scripts Windows na raiz | Operação Windows PowerShell |
 
 A configuração YAML é carregada na inicialização do Dispatcher. Não existe hot reload.
 
 ## 2. Variáveis de ambiente
 
-### `TOR_CONTROL_PASSWORD`
+### TOR_CONTROL_PASSWORD
 
 Obrigatória para o Dispatcher e para os clientes Tor.
 
 Regras atuais:
 
-- `dispatcher/config.py` exige no mínimo 20 caracteres.
-- `.env.example` recomenda pelo menos 32 caracteres.
-- `setup.ps1` gera 48 bytes aleatórios e grava a representação hexadecimal, resultando em 96 caracteres.
+- dispatcher/config.py exige no mínimo 20 caracteres.
+- .env.example recomenda pelo menos 32 caracteres.
+- Os scripts setup geram 48 bytes aleatórios e gravam a representação hexadecimal, resultando em 96 caracteres.
 - O Compose injeta o mesmo valor nos oito containers Tor e no Dispatcher.
-- O script Tor transforma o valor em hash com `tor --hash-password`.
+- O script Tor transforma o valor em hash com tor --hash-password.
 - O Dispatcher usa o valor original para autenticar no ControlPort.
 
-O arquivo `.env` contém o segredo em texto. Ele não é um cofre criptográfico. Restrinja as permissões do arquivo e não o publique.
+O arquivo .env contém o segredo em texto. Ele não é um cofre criptográfico. Restrinja as permissões do arquivo e não o publique.
+
+Geração manual no Linux/macOS:
+
+~~~bash
+python3 -c 'import secrets; print("TOR_CONTROL_PASSWORD=" + secrets.token_hex(48))' > .env
+chmod 600 .env
+~~~
 
 Geração manual no PowerShell:
 
-```powershell
+~~~powershell
 $bytes = New-Object byte[] 48
 $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $rng.GetBytes($bytes)
 $rng.Dispose()
 $secret = [BitConverter]::ToString($bytes).Replace('-', '')
 "TOR_CONTROL_PASSWORD=$secret" | Set-Content -Encoding ascii .env
-```
+~~~
 
-Se `.env` já existir, `setup.ps1` preserva o conteúdo. A troca da senha exige atualizar o arquivo e recriar os serviços Tor e o Dispatcher de forma coordenada.
+Se .env já existir, os scripts setup preservam o conteúdo. A troca da senha exige atualizar o arquivo e recriar os serviços Tor e o Dispatcher de forma coordenada.
 
-## 3. `config/settings.yaml`
+## 3. config/settings.yaml
 
 Configuração atual:
 
-```yaml
+~~~yaml
 listen_host: 0.0.0.0
 listen_port: 9050
 api_host: 0.0.0.0
@@ -63,56 +72,43 @@ backends:
   - { name: tor06, host: tor06, socks_port: 9050, control_port: 9051 }
   - { name: tor07, host: tor07, socks_port: 9050, control_port: 9051 }
   - { name: tor08, host: tor08, socks_port: 9050, control_port: 9051 }
-```
+~~~
 
 | Campo | Padrão | Descrição |
 |---|---:|---|
-| `listen_host` | `0.0.0.0` | Endereço do listener SOCKS dentro do container |
-| `listen_port` | `9050` | Porta SOCKS interna do Dispatcher |
-| `api_host` | `0.0.0.0` | Endereço da API dentro do container |
-| `api_port` | `8080` | Porta HTTP interna da API |
-| `max_connections_per_backend` | `5` | Reservas simultâneas máximas por backend |
-| `connect_timeout_seconds` | `30` | Timeout aplicado às etapas de handshake e conexão descritas abaixo |
-| `health_interval_seconds` | `10` | Intervalo entre ciclos de monitoramento |
-| `backends` | 8 itens | Lista de serviços Tor e respectivas portas |
+| listen_host | 0.0.0.0 | Endereço do listener SOCKS dentro do container |
+| listen_port | 9050 | Porta SOCKS interna do Dispatcher |
+| api_host | 0.0.0.0 | Endereço da API dentro do container |
+| api_port | 8080 | Porta HTTP interna da API |
+| max_connections_per_backend | 5 | Reservas simultâneas máximas por backend |
+| connect_timeout_seconds | 30 | Timeout aplicado às etapas de handshake e conexão descritas abaixo |
+| health_interval_seconds | 10 | Intervalo entre ciclos de monitoramento |
+| backends | 8 itens | Lista de serviços Tor e respectivas portas |
 
 ### Timeout
 
-O valor de `connect_timeout_seconds` é aplicado ao handshake SOCKS do cliente, leitura da solicitação, conexão TCP ao backend e autenticação SOCKS upstream.
+O valor de connect_timeout_seconds é aplicado ao handshake SOCKS do cliente, leitura da solicitação, conexão TCP ao backend e autenticação SOCKS upstream.
 
 A leitura da resposta SOCKS do backend e o túnel de dados não recebem um timeout de inatividade próprio no código atual. Uma conexão ociosa permanece aberta enquanto o cliente mantiver o socket.
-
-### Validação atual
-
-O carregador valida:
-
-- presença de `TOR_CONTROL_PASSWORD`;
-- comprimento mínimo de 20 caracteres;
-- existência de pelo menos um backend;
-- unicidade dos nomes dos backends.
-
-Ele não valida explicitamente faixas positivas para portas, timeout, intervalo ou limite de conexões. Revise esses valores antes de iniciar.
 
 ## 4. Alteração do limite por backend
 
 Para alterar o limite, edite:
 
-```yaml
+~~~yaml
 max_connections_per_backend: 5
-```
+~~~
 
 Depois reconstrua e recrie o Dispatcher:
 
-```powershell
+~~~bash
 docker compose build dispatcher
 docker compose up -d --no-deps --force-recreate dispatcher
-```
+~~~
 
 O limite é por processo Dispatcher, não por host ou por rede Docker.
 
 ## 5. Alteração de portas
-
-Existem três níveis de portas:
 
 | Componente | Porta interna | Porta no host |
 |---|---:|---:|
@@ -121,7 +117,7 @@ Existem três níveis de portas:
 | Tor SOCKS | 9050 em cada container | Não publicada |
 | Tor ControlPort | 9051 em cada container | Não publicada |
 
-Se alterar as portas internas, atualize `config/settings.yaml`, `docker-compose.yml` e `tor/entrypoint.sh` conforme o componente. Se alterar as portas do host, atualize também os scripts de verificação e os testes de integração que usam `127.0.0.1:9050` ou `127.0.0.1:9080`.
+Se alterar as portas internas, atualize config/settings.yaml, docker-compose.yml e tor/entrypoint.sh conforme o componente. Se alterar as portas do host, atualize também os scripts de verificação e os testes de integração que usam 127.0.0.1:9050 ou 127.0.0.1:9080.
 
 Não publique ControlPorts no host.
 
@@ -129,70 +125,78 @@ Não publique ControlPorts no host.
 
 O número de instâncias não é dinâmico. Para adicionar ou remover um backend, atualize em conjunto:
 
-1. Serviço correspondente em `docker-compose.yml`.
-2. Volume nomeado correspondente em `docker-compose.yml`.
-3. Entrada em `config/settings.yaml`.
+1. Serviço correspondente em docker-compose.yml.
+2. Volume nomeado correspondente em docker-compose.yml.
+3. Entrada em config/settings.yaml.
 4. Scripts de verificação que assumem oito instâncias.
 5. Documentação e testes que usam uma contagem fixa.
 
-O teste `verify_tor_circuit_lifecycle.py` percorre explicitamente `tor01` a `tor08`. Ele também exige a variável `TOR_CONTROL_PASSWORD` dentro do container.
+Não basta adicionar uma entrada YAML. O serviço Docker precisa existir e compartilhar a rede tor-net.
 
-Não basta adicionar uma entrada YAML. O serviço Docker precisa existir e compartilhar a rede `tor-net`.
+## 7. Rede e SocksPolicy
 
-## 7. Rede e `SocksPolicy`
+O tor/entrypoint.sh gera estas regras:
 
-O `tor/entrypoint.sh` gera estas regras:
-
-```text
+~~~text
 SocksPolicy accept 127.0.0.1/32
 SocksPolicy accept 172.16.0.0/12
 SocksPolicy reject *
-```
+~~~
 
-A faixa `172.16.0.0/12` cobre sub-redes Docker privadas entre `172.16.0.0` e `172.31.255.255`.
+A faixa 172.16.0.0/12 cobre sub-redes Docker privadas entre 172.16.0.0 e 172.31.255.255.
 
 Se a rede Docker for alterada para uma sub-rede fora dessa faixa, o Tor poderá rejeitar conexões vindas do Dispatcher. Nesse caso, ajuste a política para aceitar a sub-rede privada efetivamente usada. Não substitua por uma regra ampla sem avaliar a exposição.
 
 ## 8. Configuração do Tor
 
-O `tor/entrypoint.sh` gera um `torrc` em `/tmp/torrc` com:
+O tor/entrypoint.sh gera um torrc com:
 
 | Diretiva | Efeito |
 |---|---|
-| `ClientOnly 1` | Executa o Tor como cliente, não como relay |
-| `SocksPort ... IsolateSOCKSAuth IsolateClientAddr` | Habilita SOCKS e separação por credenciais e endereço cliente |
-| `SocksPolicy` | Restringe os endereços que acessam o SOCKSPort |
-| `ControlPort` | Habilita controle local do processo Tor |
-| `HashedControlPassword` | Exige a senha de controle em forma de hash |
-| `CookieAuthentication 0` | Desabilita autenticação por cookie |
-| `DataDirectory /var/lib/tor` | Armazena estado persistente do cliente |
-| `SafeLogging 1` | Ativa o modo de logging seguro do Tor |
-| `Log notice stdout` | Envia logs notice para stdout |
+| ClientOnly 1 | Executa o Tor como cliente, não como relay |
+| SocksPort ... IsolateSOCKSAuth IsolateClientAddr | Habilita SOCKS e separação por credenciais e endereço cliente |
+| SocksPolicy | Restringe os endereços que acessam o SOCKSPort |
+| ControlPort | Habilita controle local do processo Tor |
+| HashedControlPassword | Exige a senha de controle em forma de hash |
+| CookieAuthentication 0 | Desabilita autenticação por cookie |
+| DataDirectory /var/lib/tor | Armazena estado persistente do cliente |
+| SafeLogging 1 | Ativa o modo de logging seguro do Tor |
+| Log notice stdout | Envia logs notice para stdout |
 
-## 9. Configuração do FreeLLMAPI
+## 9. Integração com aplicações cliente
 
-Configure o proxy de saída com:
+A solução não contém integração obrigatória com aplicação ou provedor específico. O cliente precisa oferecer suporte a SOCKS5 TCP.
 
-```text
+Endpoint local:
+
+~~~text
 socks5h://127.0.0.1:9050
-```
+~~~
 
-O Dispatcher não sabe quais provedores ou endpoints pertencem ao FreeLLMAPI. A seleção do tráfego encaminhado ocorre na configuração do próprio FreeLLMAPI.
+O sufixo h solicita que a resolução do hostname ocorra pelo proxy. Exemplo independente de cliente:
+
+~~~bash
+curl --proxy socks5h://127.0.0.1:9050 https://check.torproject.org/api/ip
+~~~
+
+Uma aplicação que não ofereça suporte SOCKS5 não encaminhará seu tráfego por este serviço sem uma camada adicional de proxy ou redirecionamento, que não faz parte do projeto.
+
+O Dispatcher não conhece a identidade da aplicação, provedor, endpoint de negócio ou conteúdo HTTP. Ele recebe uma conexão SOCKS5 CONNECT e mantém um túnel TCP.
 
 ## 10. Alterações que exigem rebuild
 
-O `Dockerfile` do Dispatcher copia `config/settings.yaml` para a imagem. Alterações nesse YAML exigem rebuild:
+O Dockerfile copia config/settings.yaml para a imagem. Alterações nesse YAML exigem rebuild:
 
-```powershell
+~~~bash
 docker compose build dispatcher
 docker compose up -d --no-deps --force-recreate dispatcher
-```
+~~~
 
-Alterações em `tor/entrypoint.sh` ou `tor/Dockerfile` exigem rebuild dos clientes Tor e recriação dos serviços:
+Alterações em tor/entrypoint.sh ou tor/Dockerfile exigem rebuild dos clientes Tor e recriação dos serviços:
 
-```powershell
+~~~bash
 docker compose build
 docker compose up -d --force-recreate
-```
+~~~
 
 Não há recarga automática de configuração.

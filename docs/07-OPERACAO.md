@@ -1,193 +1,246 @@
 # 07. Operação
 
-## 1. Pré-requisitos
+## 1. Requisitos
 
-- Windows 11.
-- Docker Desktop em execução.
-- Containers Linux habilitados.
-- Docker Compose v2.
-- PowerShell 5.1 ou 7.
-- Acesso de saída à Internet.
+O stack é executado em containers Linux e pode ser operado a partir de Windows, Linux ou macOS.
 
-Os scripts PowerShell usam `D:\Works\tor-proxy` como caminho fixo. Se o projeto estiver em outro diretório, ajuste o caminho nos scripts antes de executá-los.
+| Plataforma | Requisitos locais |
+|---|---|
+| Windows | Docker Desktop com containers Linux, Docker Compose, PowerShell 5.1 ou 7 e curl.exe |
+| Linux | Docker Engine, Docker Compose plugin, Bash, curl e Python 3.9+ |
+| macOS | Docker Desktop, Docker Compose, Bash, curl e Python 3.9+ |
 
-## 2. Preparar
+O Docker Engine precisa estar em execução. No Linux, o usuário precisa de permissão para acessar o daemon. No macOS, Docker Desktop deve estar em estado Running.
 
-```powershell
-Set-Location D:\Works\tor-proxy
+Os scripts Windows usam o diretório de sua própria localização. Os scripts Bash usam a raiz do repositório calculada a partir do caminho do script.
+
+## 2. Validar dependências
+
+Windows:
+
+~~~powershell
+.\check-deps.ps1
+~~~
+
+Linux e macOS:
+
+~~~bash
+bash scripts/unix/check-deps.sh
+~~~
+
+Os validadores verificam Docker CLI, Docker Engine, Docker Compose e clientes HTTP necessários. O validador Unix também exige Python 3.9 ou superior para geração do segredo e interpretação de JSON.
+
+Os scripts não instalam dependências nem alteram configurações privilegiadas do sistema.
+
+## 3. Preparar
+
+Windows:
+
+~~~powershell
 .\setup.ps1
-```
+~~~
 
-O script:
+Linux e macOS:
 
-1. Cria o diretório de referência, se necessário.
-2. Verifica se o Docker CLI existe.
-3. Confirma que o Docker Engine responde.
-4. Cria `.env` com uma senha aleatória se o arquivo não existir.
-5. Executa `docker compose config` para validar a configuração.
+~~~bash
+bash scripts/unix/setup.sh
+~~~
 
-O script não inicia os containers.
+O setup:
 
-## 3. Construir e iniciar
+1. valida as dependências locais;
+2. cria .env com uma senha aleatória se o arquivo não existir;
+3. preserva um .env existente;
+4. valida a configuração com docker compose config.
 
-```powershell
+A senha contém 48 bytes aleatórios codificados em hexadecimal. O arquivo não é um cofre de segredos. Proteja seu acesso.
+
+## 4. Construir e iniciar
+
+Windows:
+
+~~~powershell
 .\start.ps1
-```
+~~~
 
-O script executa:
+Linux e macOS:
 
-```powershell
-docker compose build
-docker compose up -d
-docker compose ps
-```
+~~~bash
+bash scripts/unix/start.sh
+~~~
 
-A inicialização do Tor não termina quando os containers ficam `Started`. Aguarde bootstrap.
+Os scripts constroem as imagens, iniciam os serviços e aguardam a prontidão do Dispatcher por até cinco minutos.
 
-## 4. Aguardar prontidão
+A inicialização do Tor não termina quando os containers ficam Started. Aguarde bootstrap. A prontidão indica que pelo menos um backend está saudável e inicializado, não que todos os oito estejam prontos.
 
-Para aguardar ao menos um backend pronto:
+## 5. Aguardar e conferir todos os backends
 
-```powershell
-$deadline = (Get-Date).AddMinutes(5)
+Consulte a API:
 
-do {
-    try {
-        $s = Invoke-RestMethod http://127.0.0.1:9080/status -TimeoutSec 5
-        $ready = @($s.backends | Where-Object {
-            $_.healthy -and $_.bootstrapped
-        }).Count
+~~~bash
+curl http://127.0.0.1:9080/status
+~~~
 
-        Write-Host "Backends prontos: $ready/$($s.backends.Count)"
+Para exigir os oito backends, confira os campos healthy e bootstrapped em cada item de backends. O valor ready=true significa que ao menos um backend está pronto.
 
-        if ($ready -gt 0) {
-            break
-        }
-    }
-    catch {
-        Write-Host "API ainda não está pronta."
-    }
+## 6. Estado
 
-    Start-Sleep -Seconds 5
-} while ((Get-Date) -lt $deadline)
-```
+Windows:
 
-Para exigir os oito backends:
-
-```powershell
-if ($ready -ne 8) {
-    throw "Pool parcial: $ready/8 backends prontos."
-}
-```
-
-O número 8 é o valor fixo da configuração atual.
-
-## 5. Consultar estado
-
-```powershell
+~~~powershell
 .\status.ps1
-```
+~~~
 
-Ou:
+Linux e macOS:
 
-```powershell
-$s = Invoke-RestMethod http://127.0.0.1:9080/status
-$s.backends | Format-Table name, healthy, bootstrapped, active_connections, max_connections, last_error
-```
+~~~bash
+bash scripts/unix/status.sh
+~~~
 
-`ready=true` significa que ao menos um backend está pronto. Para conferir a capacidade integral, conte os backends que tenham `healthy=true` e `bootstrapped=true`.
+A consulta inclui o estado dos containers e o status publicado pelo Dispatcher.
 
-## 6. Validar saída Tor
+## 7. Validar saída Tor
 
-```powershell
+Windows:
+
+~~~powershell
 .\verify.ps1
-```
+~~~
 
-O script:
+Linux e macOS:
 
-1. Consulta `/readyz`.
-2. Executa `curl.exe` por `--socks5-hostname 127.0.0.1:9050`.
-3. Consulta `https://check.torproject.org/api/ip`.
-4. Verifica `IsTor`.
-5. Exibe o IP de saída observado.
+~~~bash
+bash scripts/unix/verify.sh
+~~~
 
-Esse teste valida uma conexão de saída. Não valida a distribuição por todos os oito backends.
+O script consulta /readyz e realiza uma requisição HTTPS através de socks5h://127.0.0.1:9050 para check.torproject.org. Ele valida o campo IsTor da resposta.
 
-## 7. Logs
+Esse teste valida uma conexão de saída. Não valida a distribuição por todos os oito backends nem a diversidade dos IPs de saída.
 
-```powershell
-docker compose logs -f dispatcher
-docker compose logs -f tor01
-docker compose logs --tail 150 tor02
-docker compose ps
-```
+## 8. Logs
 
-O Dispatcher registra o resumo do pool a cada 30 segundos. Erros comuns de sessão são registrados em nível DEBUG e não aparecem no nível INFO padrão. Exceções inesperadas são registradas com stack trace.
+Windows:
 
-## 8. Parar
+~~~powershell
+.\logs.ps1
+.\logs.ps1 dispatcher --tail 150
+~~~
 
-```powershell
+Linux e macOS:
+
+~~~bash
+bash scripts/unix/logs.sh
+bash scripts/unix/logs.sh dispatcher --tail 150
+~~~
+
+Também é possível chamar docker compose logs diretamente.
+
+## 9. Testes unitários
+
+Windows:
+
+~~~powershell
+.\test.ps1
+~~~
+
+Linux e macOS:
+
+~~~bash
+bash scripts/unix/test.sh
+~~~
+
+Comando Docker equivalente:
+
+~~~bash
+docker compose run --rm --no-deps dispatcher python -m unittest discover -s /app/tests -v
+~~~
+
+Os testes unitários não exigem os oito processos Tor em execução. Os testes de integração da raiz exigem o stack ativo.
+
+## 10. Parar
+
+Windows:
+
+~~~powershell
 .\stop.ps1
-```
+~~~
 
-O script executa `docker compose down`.
+Linux e macOS:
 
-Isso remove os containers e a rede Compose, mas preserva os volumes nomeados dos oito clientes Tor.
+~~~bash
+bash scripts/unix/stop.sh
+~~~
 
-## 9. Apagar o estado persistente Tor
+O comando padrão remove containers e a rede Compose, mas preserva os volumes nomeados dos oito clientes Tor.
 
-```powershell
-docker compose down -v
-```
+## 11. Remover os dados persistentes
 
-Esse comando remove os volumes nomeados. O estado de cliente e os dados de guard de cada instância serão perdidos. Na próxima inicialização, cada Tor criará novo estado local.
+Windows, com confirmação:
 
-Não execute esse comando como procedimento de limpeza rotineiro.
+~~~powershell
+.\stop.ps1 -RemoveVolumes
+~~~
 
-## 10. Atualizar configuração
+Linux e macOS, com confirmação:
 
-Depois de editar `config/settings.yaml`:
+~~~bash
+bash scripts/unix/stop.sh --volumes
+~~~
 
-```powershell
+Esse comando remove os volumes nomeados e apaga o estado persistente dos clientes Tor. A próxima inicialização cria novo estado local.
+
+Não execute essa operação como procedimento de parada rotineira.
+
+## 12. Integração com aplicações cliente
+
+A solução é independente de aplicação. Configure qualquer cliente que ofereça suporte a proxy SOCKS5 TCP com:
+
+~~~text
+socks5h://127.0.0.1:9050
+~~~
+
+Exemplo de verificação com curl:
+
+~~~bash
+curl --proxy socks5h://127.0.0.1:9050 https://check.torproject.org/api/ip
+~~~
+
+O sufixo h solicita resolução remota do hostname pelo proxy. O comportamento de variáveis de ambiente como ALL_PROXY depende da aplicação cliente. Prefira configurar o proxy diretamente no cliente quando houver essa opção.
+
+O Dispatcher não conhece a identidade da aplicação, o provedor, a URL de negócio ou a semântica da requisição HTTP. Ele recebe conexões SOCKS5 e encaminha túneis TCP.
+
+## 13. Atualizar configuração
+
+Depois de editar config/settings.yaml:
+
+~~~bash
 docker compose build dispatcher
 docker compose up -d --no-deps --force-recreate dispatcher
-```
+~~~
 
-Depois de editar `tor/entrypoint.sh` ou `tor/Dockerfile`:
+Depois de editar tor/entrypoint.sh ou tor/Dockerfile:
 
-```powershell
+~~~bash
 docker compose build
 docker compose up -d --force-recreate
-```
+~~~
 
-Mudanças no arquivo `.env` exigem recriação dos serviços para que os novos valores sejam injetados.
+Mudanças em .env exigem recriação dos serviços para que os novos valores sejam injetados. Atualize os oito clientes Tor e o Dispatcher de forma coordenada.
 
-## 11. Integração com FreeLLMAPI
-
-Configure:
-
-```text
-Enabled: ON
-Mode: forward
-Proxy URL: socks5h://127.0.0.1:9050
-```
-
-Faça um teste de conectividade no FreeLLMAPI e confira `/status` em paralelo. A API de estado mostra qual backend recebeu sessões ativas, mas não identifica o provedor ou a requisição HTTP de origem.
-
-## 12. Rotina operacional sugerida
+## 14. Rotina operacional
 
 Antes de uma janela de uso:
 
-1. Confirme Docker Desktop ativo.
-2. Consulte `docker compose ps`.
-3. Confirme o número de backends prontos em `/status`.
-4. Execute `verify.ps1`.
+1. Confirme Docker Desktop ou Docker Engine ativo.
+2. Consulte docker compose ps.
+3. Confirme o número de backends prontos em /status.
+4. Execute o script verify da plataforma.
 5. Confira os logs do Dispatcher.
-6. Monitore `active_connections` durante o uso.
+6. Monitore active_connections durante o uso.
 7. Ao encerrar, confirme que as reservas retornaram a zero.
 
-## 13. Limitações de shutdown
+## 15. Limitações de shutdown
 
-O código fecha listeners e conexões de controle ao receber SIGINT ou SIGTERM. Ele não implementa uma rotina de drain completo das sessões SOCKS ativas. Uma parada do stack interrompe túneis em andamento.
+O código fecha listeners e conexões de controle ao receber SIGINT ou SIGTERM. Ele não implementa drain completo de sessões SOCKS ativas. Uma parada do stack interrompe túneis em andamento.
 
 Planeje atualizações e reinicializações para períodos sem sessões importantes.
