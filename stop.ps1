@@ -4,7 +4,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-& "$PSScriptRoot\check-deps.ps1"
+& "$PSScriptRoot\check-deps.ps1" -DockerOnly
 
 if ($RemoveVolumes) {
     Write-Warning 'This removes all eight persistent Tor data volumes.'

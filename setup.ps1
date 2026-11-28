@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-& "$PSScriptRoot\check-deps.ps1"
+& "$PSScriptRoot\check-deps.ps1" -DockerOnly
 
 if (-not (Test-Path '.env')) {
     $bytes = New-Object byte[] 48

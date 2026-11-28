@@ -19,14 +19,12 @@ check_supported_os() {
   esac
 }
 
-check_dependencies() {
+check_docker_dependencies() {
   check_supported_os
 
   command -v docker >/dev/null 2>&1 || die 'Docker CLI not found. Install Docker Engine (Linux) or Docker Desktop (macOS).'
-  command -v curl >/dev/null 2>&1 || die 'curl not found. Install curl using your operating system package manager.'
-  command -v python3 >/dev/null 2>&1 || die 'Python 3 not found. Install Python 3.9 or newer.'
-
   docker compose version >/dev/null 2>&1 || die 'Docker Compose plugin not found. Install Docker Compose v2 or newer.'
+
   if ! docker info >/dev/null 2>&1; then
     case "$(uname -s)" in
       Darwin)
@@ -38,16 +36,23 @@ check_dependencies() {
     esac
   fi
 
+  printf '[OK] OS: %s\n' "$(uname -s)"
+  printf '[OK] Docker CLI: %s\n' "$(docker --version)"
+  printf '[OK] Docker Engine: reachable\n'
+  printf '[OK] Compose: %s\n' "$(docker compose version)"
+}
+
+check_dependencies() {
+  check_docker_dependencies
+  command -v curl >/dev/null 2>&1 || die 'curl not found. Install curl using your operating system package manager.'
+  command -v python3 >/dev/null 2>&1 || die 'Python 3 not found. Install Python 3.9 or newer.'
+
   python3 - <<'PY' || die 'Python 3.9 or newer is required.'
 import sys
 if sys.version_info < (3, 9):
     raise SystemExit(1)
 PY
 
-  printf '[OK] OS: %s\n' "$(uname -s)"
-  printf '[OK] Docker CLI: %s\n' "$(docker --version)"
-  printf '[OK] Docker Engine: reachable\n'
-  printf '[OK] Compose: %s\n' "$(docker compose version)"
   printf '[OK] curl: %s\n' "$(curl --version | head -n 1)"
   printf '[OK] Python: %s\n' "$(python3 --version)"
 }
